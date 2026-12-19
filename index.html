@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ru"><head>
+<meta charset="utf-8"><title>Аниме-помощник</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg"><meta name="theme-color" content="#c2410c">
+<style>
+:root{--bg:#f7f6f3;--card:#fff;--tx:#1d1d1b;--mut:#6b6a66;--ac:#c2410c;--ac2:#fff;--bd:#e3e1db}
+@media(prefers-color-scheme:dark){:root{--bg:#16161a;--card:#202026;--tx:#ececea;--mut:#9a9a96;--ac:#fb923c;--ac2:#1a1a1a;--bd:#33333b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.45 system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:760px;margin:0 auto;padding:16px}h1{font-size:22px;margin:4px 0 12px}
+button,select,textarea,input{font:inherit;color:var(--tx)}
+.b{border:1px solid var(--bd);background:var(--card);border-radius:10px;padding:8px 12px;cursor:pointer}.b.on,.b.pri{background:var(--ac);color:var(--ac2);border-color:var(--ac)}.b.s{padding:5px 9px;font-size:14px}
+nav,.row{display:flex;flex-wrap:wrap;gap:6px}nav{margin-bottom:14px}.row{margin-top:10px}
+textarea,input[type=text],input[type=number],select{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:9px;width:100%}textarea{min-height:130px}
+.card{display:flex;gap:12px;background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px;margin-bottom:12px}
+.card img,.ph{width:96px;height:140px;object-fit:cover;border-radius:8px;flex:none;background:var(--bd)}.ph{display:flex;align-items:center;justify-content:center;font-size:30px}
+.card h3{margin:0;font-size:17px}.mut{color:var(--mut);font-size:14px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+.g{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:6px;font-size:13px}.g img,.g .ph{width:100%;height:170px}.g select{padding:3px;margin-top:4px}
+.hide{display:none}#msg{margin:8px 0;color:var(--mut)}.err{color:#dc2626!important}a{color:var(--ac)}
+</style></head><body><main>
+<h1>🎌 Аниме-помощник</h1>
+<nav><button class="b on" data-t="rec">Подбор</button><button class="b" data-t="lists">Списки</button><button class="b" data-t="imp">Импорт</button></nav>
+<div id="msg"></div>
+<section id="rec">
+ <input type="number" id="maxeps" placeholder="Максимум серий (необязательно), например 26">
+ <div class="row"><button class="b pri" id="go">Подобрать</button></div>
+ <div id="cards" style="margin-top:14px"></div>
+</section>
+<section id="lists" class="hide"><div class="row" id="pills" style="margin:0 0 10px"></div><div id="box" class="grid"></div></section>
+<section id="imp" class="hide">
+ <p class="mut">1. Загрузите экспорт из Anixart или вставьте список. Заголовки «Просмотрено», «Брошено», «Отложено» и оценка в конце строки («Название - 8») распознаются.</p>
+ <input type="file" id="file" accept=".txt,.csv,text/plain" style="margin-bottom:8px"><textarea id="paste" placeholder="Или вставьте список сюда"></textarea>
+ <p class="mut" style="margin:8px 0 4px">Если заголовков нет, считать всё:</p>
+ <select id="defst"><option value="watched">Просмотрено</option><option value="disliked">Не понравилось</option><option value="later">Отложено</option></select>
+ <div class="row"><button class="b pri" id="doimp">Импортировать</button></div>
+ <p class="mut" style="margin-top:18px">2. Потом подтяните постеры и данные из AniList (страницу нужно держать открытой, для вашего списка около 4-5 минут):</p>
+ <div class="row"><button class="b" id="enr">Подтянуть постеры</button></div>
+ <p class="mut" style="margin-top:18px">3. Резервная копия и перенос между устройствами:</p>
+ <div class="row"><button class="b" id="exp">Скачать копию</button><label class="b">Загрузить копию<input type="file" id="bk" accept=".json" class="hide"></label></div>
+</section>
+</main>
+<script>
+const ST={watched:'Просмотрено',disliked:'Не нравится',later:'Отложено',skip:'Не интересно'};
+const $=s=>document.querySelector(s),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const norm=s=>(s||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const kOf=i=>i.id?'a'+i.id:'n'+norm(i.ru||i.title);
+function el(t,p,...k){const e=document.createElement(t);for(const a in p||{}){if(a==='class')e.className=p[a];else if(a.startsWith('on'))e.addEventListener(a.slice(2),p[a]);else e.setAttribute(a,p[a])}k.flat().forEach(c=>e.append(c));return e}
+function say(t,err){const m=$('#msg');m.textContent=t||'';m.className=err?'err':''}
+let items=[],shown=new Set(),cur='watched',busy=false;
+try{items=JSON.parse(localStorage.getItem('ah1')||'[]')}catch(e){}
+const persist=()=>{try{localStorage.setItem('ah1',JSON.stringify(items))}catch(e){say('Память браузера переполнена',1)}};
+function upsert(it){it.ts=Date.now();const k=kOf(it),i=items.findIndex(x=>kOf(x)===k);i<0?items.push(it):items[i]=it;persist()}
+const img=u=>u&&u.startsWith('https://')?el('img',{src:u,loading:'lazy',alt:''}):el('div',{class:'ph'},'🎌');
+
+/* AniList */
+async function gql(q,v){const r=await fetch('https://graphql.anilist.co',{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({query:q,variables:v})});
+ if(r.status===429)throw new Error('Лимит AniList');const j=await r.json();if(j.errors)throw new Error(j.errors[0].message);return j.data}
+const F='id title{romaji english} coverImage{large} genres tags{name rank} episodes seasonYear averageScore';
+const SEARCH=`query($s:String){Media(search:$s,type:ANIME){${F}}}`;
+const RECS=`query($id:Int){Media(id:$id){recommendations(sort:RATING_DESC,perPage:12){nodes{rating mediaRecommendation{${F}}}}}}`;
+const mk=m=>({id:m.id,title:m.title.english||m.title.romaji,cover:m.coverImage&&m.coverImage.large,genres:m.genres||[],tags:(m.tags||[]).filter(t=>t.rank>=50).slice(0,12).map(t=>[t.name,t.rank]),eps:m.episodes,year:m.seasonYear,avg:m.averageScore});
+async function resolve(it,q){const qs=q?[q]:[it.romaji,it.ru,it.title].filter((x,i,a)=>x&&a.indexOf(x)===i);
+ for(const s of qs){try{const d=await gql(SEARCH,{s});Object.assign(it,mk(d.Media),{tried:1});return true}catch(e){if(!/Not Found/i.test(e.message))throw e;await sleep(700)}}it.tried=1;return false}
+
+/* tabs */
+document.querySelectorAll('nav .b').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav .b').forEach(x=>x.classList.toggle('on',x===b));
+ ['rec','lists','imp'].forEach(id=>$('#'+id).classList.toggle('hide',id!==b.dataset.t));if(b.dataset.t==='lists')renderLists()});
+
+/* import */
+function splitF(l){const p=[];let c='',q=false;for(let i=0;i<l.length;i++){const ch=l[i];if(ch==='"'){q=!q;c+=ch}else if(!q&&l.startsWith(' / ',i)){p.push(c);c='';i+=2}else c+=ch}p.push(c);return p}
+const unq=s=>(s||'').trim().replace(/^"|"$/g,'').trim();
+function parseAnix(text){const recs=[];for(const raw of text.replace(/^\uFEFF/,'').split(/\r?\n/)){if(/^\d+ \/ "/.test(raw))recs.push(raw);else if(recs.length&&raw.trim())recs[recs.length-1]+=' '+raw.trim()}
+ const S={'просмотрено':'watched','смотрю':'watched','в планах':'later','отложено':'later','брошено':'disliked'};const out=[];
+ for(const r of recs){const p=splitF(r);if(p.length<7)continue;const st=S[p[5].trim().toLowerCase()];if(!st)continue;const m=p[6].match(/(\d)\s*из\s*5/);
+  out.push({ru:unq(p[1]),title:unq(p[1]),romaji:unq(p[2]),fav:/В избранном/.test(p[4]),status:st,score:st==='watched'&&m?+m[1]*2:null})}return out}
+function parse(text,def){return /^\d+ \/ "/m.test(text.replace(/^\uFEFF/,''))?parseAnix(text):parseGeneric(text,def)}
+function parseGeneric(text,def){const H={'просмотрено':'watched','смотрю':'watched','брошено':'disliked','отложено':'later','в планах':'later','запланировано':'later'};const out=[];let st=def;
+ for(const raw of text.replace(/^\uFEFF/,'').split(/\r?\n/)){let l=raw.trim();if(!l)continue;
+  const h=l.toLowerCase().replace(/[\s:()\d\-–—#*]+/g,' ').trim();if(H[h]){st=H[h];continue}
+  l=l.replace(/^\s*(?:\d+[.)]|[-*•])\s+/,'');let score=null;
+  const m=l.match(/\s*[-–—|;\t(]\s*(\d{1,2})(?:\s*\/\s*10)?\s*\)?\s*$/);if(m&&+m[1]>=1&&+m[1]<=10){score=+m[1];l=l.slice(0,m.index).trim()}
+  if(l.length>1)out.push({ru:l,title:l,status:st,score:st==='watched'?score:null})}return out}
+$('#file').onchange=async e=>{const f=e.target.files[0];if(f)$('#paste').value=await f.text()};
+$('#doimp').onclick=()=>{const list=parse($('#paste').value,$('#defst').value);if(!list.length){say('Не нашёл строк.',1);return}
+ const have=new Set(items.map(kOf));let n=0;list.forEach(i=>{if(!have.has(kOf(i))){items.push({...i,ts:Date.now()});n++}});persist();
+ say(`Добавлено ${n}. Теперь нажмите «Подтянуть постеры».`);$('#paste').value=''};
+$('#enr').onclick=async()=>{if(busy)return;busy=true;const todo=items.filter(i=>!i.id&&!i.tried);let n=0;
+ for(const it of todo){say(`Ищу постеры: ${n}/${todo.length}…`);
+  try{await resolve(it)}catch(e){if(/Лимит/.test(e.message)){say('Лимит AniList, жду минуту…');await sleep(60000);try{await resolve(it)}catch(x){}}else{say('Ошибка: '+e.message,1);break}}
+  n++;if(n%5===0){persist()}await sleep(750)}
+ persist();busy=false;const bad=items.filter(i=>!i.id).length;say(`Готово. Без постера осталось: ${bad} (их можно найти вручную во вкладке «Списки»).`)};
+$('#exp').onclick=()=>{const a=el('a',{href:URL.createObjectURL(new Blob([JSON.stringify(items)],{type:'application/json'})),download:'anime-backup.json'});document.body.append(a);a.click();a.remove()};
+$('#bk').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!Array.isArray(d))throw 0;items=d;persist();say('Копия загружена: '+d.length+' тайтлов.')}catch(x){say('Файл не подошёл.',1)}};
+
+/* lists */
+function renderLists(){const p=$('#pills');p.textContent='';
+ for(const s in ST)p.append(el('button',{class:'b s'+(s===cur?' on':''),onclick:()=>{cur=s;renderLists()}},ST[s]+' '+items.filter(i=>i.status===s).length));
+ const box=$('#box');box.textContent='';
+ items.filter(i=>i.status===cur).sort((a,b)=>(b.ts||0)-(a.ts||0)).forEach(it=>{
+  const sel=el('select',{onchange:()=>{it.status=sel.value;if(it.status!=='watched')it.score=null;persist();renderLists()}});
+  for(const s in ST){const o=el('option',{value:s},ST[s]);if(s===it.status)o.selected=true;sel.append(o)}
+  const g=el('div',{class:'g'},img(it.cover),el('div',{},(it.ru||it.title)+(it.score?' · '+it.score+'/10':'')),sel,
+   el('div',{class:'row',style:'margin-top:4px'},
+    it.id?'':el('button',{class:'b s',onclick:async()=>{const q=prompt('Название на английском или ромадзи:',it.ru||'');if(!q)return;
+      try{say('Ищу…');if(await resolve(it,q)){persist();say('');renderLists()}else say('Не нашёл.',1)}catch(e){say(e.message,1)}}},'🔍'),
+    el('button',{class:'b s',onclick:()=>{items=items.filter(x=>x!==it);persist();renderLists()}},'✕')));
+  box.append(g)});
+ if(!box.children.length)box.append(el('p',{class:'mut'},'Пусто.'))}
+
+/* recommendations */
+function card(it,why){const box=el('div',{class:'card'}),acts=el('div',{class:'row'});
+ const done=(status,x)=>{upsert({...it,status,score:null,reason:'',...x});box.remove();if(!$('#cards').children.length)$('#cards').append(el('p',{class:'mut'},'Это всё, нажмите «Подобрать» ещё раз.'))};
+ acts.append(
+  el('button',{class:'b s',onclick:()=>{acts.textContent='';for(let i=1;i<=10;i++)acts.append(el('button',{class:'b s',onclick:()=>done('watched',{score:i})},''+i));acts.append(el('button',{class:'b s',onclick:()=>done('watched',{})},'без оценки'))}},'✓ Смотрел'),
+  el('button',{class:'b s',onclick:()=>{acts.textContent='';['скучно','не мой жанр','рисовка','затянуто','без причины'].forEach(x=>acts.append(el('button',{class:'b s',onclick:()=>done('disliked',{reason:x==='без причины'?'':x})},x)))}},'👎 Не нравится'),
+  el('button',{class:'b s',onclick:()=>done('later',{})},'🕓 Отложить'),el('button',{class:'b s',onclick:()=>done('skip',{})},'🚫 Не интересно'));
+ box.append(img(it.cover),el('div',{},el('h3',{},it.title),el('div',{class:'mut'},[it.year,it.eps?it.eps+' эп.':'',it.avg?'★ '+(it.avg/10).toFixed(1):''].filter(Boolean).join(' · ')),
+  el('div',{class:'mut'},it.genres.join(', ')),el('p',{style:'margin:6px 0 0;font-size:14px'},why),
+  el('a',{class:'mut',target:'_blank',rel:'noopener',href:'https://anilist.co/anime/'+it.id},'AniList'),acts));return box}
+$('#go').onclick=async()=>{if(busy)return;
+ const known=new Set(items.filter(i=>i.id).map(i=>i.id));
+ const liked=items.filter(i=>i.id&&i.status==='watched'&&(!i.score||i.score>=7));
+ if(liked.length<3){say('Нужно минимум 3 просмотренных тайтла с постером. Сделайте импорт и «Подтянуть постеры».',1);return}
+ busy=true;say('Подбираю…');const prof={};
+ const add=(i,w)=>{(i.genres||[]).forEach(g=>prof[g]=(prof[g]||0)+w);(i.tags||[]).forEach(([t,r])=>{if(r>=60)prof[t]=(prof[t]||0)+w*.5})};
+ items.forEach(i=>{if(!i.id)return;let w=0;if(i.status==='watched')w=i.score?(i.score-5.5)/4.5:.5;else if(i.status==='disliked')w=-1;else if(i.status==='skip')w=-.3;if(i.fav&&i.status!=='disliked')w+=.4;if(w)add(i,w)});
+ const max=+$('#maxeps').value||0,cand=new Map();
+ try{for(const s of liked.sort(()=>Math.random()-.5).slice(0,6)){const d=await gql(RECS,{id:s.id});
+   (d.Media.recommendations.nodes||[]).forEach(n=>{const m=n.mediaRecommendation;if(!m||n.rating<=0||known.has(m.id)||shown.has(m.id))return;if(max&&m.episodes&&m.episodes>max)return;
+    let c=cand.get(m.id);if(!c){c={m:mk(m),from:[]};cand.set(m.id,c)}c.from.push(s.ru||s.title)});await sleep(700)}
+  const res=[...cand.values()].map(c=>{const m=c.m;let sc=0;m.genres.forEach(g=>sc+=prof[g]||0);m.tags.forEach(([t,r])=>{if(r>=60)sc+=(prof[t]||0)*.5});
+   c.sc=sc/Math.sqrt(m.genres.length+m.tags.length||1)+c.from.length*1.2+(m.avg||60)/50;return c}).sort((a,b)=>b.sc-a.sc).slice(0,5);
+  const box=$('#cards');box.textContent='';if(!res.length)box.append(el('p',{class:'mut'},'Ничего нового не нашлось, попробуйте ещё раз.'));
+  res.forEach(c=>{shown.add(c.m.id);const g=c.m.genres.filter(x=>prof[x]>0).sort((a,b)=>prof[b]-prof[a]).slice(0,2);
+   box.append(card(c.m,'Похоже на: '+[...new Set(c.from)].slice(0,2).join(', ')+(g.length?'. Ваши жанры: '+g.join(', '):'')))});say('')
+ }catch(e){say('Ошибка: '+e.message,1)}busy=false};
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+renderLists();
+</script></body></html>
